@@ -1,0 +1,667 @@
+---
+title: "Liikluskindlustuse väljamaksete prognoos talvekuudele"
+author: "Georg Klettenberg"
+date: "2026-04-29"
+output:
+  pdf_document: default
+  html_document: default
+---
+## Sissejuhatus
+Liikluskindlustus on Eestis kohustuslik kindlustus kõigile liikluses osalevatele mootorsõidukitele. Kindlustuse eesmärk on hüvitada liiklusõnnetuse tagajärjel kolmandatele isikutele tekitatud kahjud. Kuna liiklusõnnetuste sagedus ja kahjude suurus võivad sõltuda hooajast, ilmastikuoludest ja teeoludest, on liikluskindlustuse andmete analüüsimine oluline nii kindlustusseltside kui ka liiklejate vaatenurgast.
+
+Käesoleva projekti eesmärk on analüüsida Eesti liikluskindlustuse andmeid ning koostada prognoosimudel, mille abil hinnata liikluskindlustusega seotud väljamaksete suurust talvekuudel. Talvekuudena käsitletakse selles töös detsembrit, jaanuari ja veebruari. Need kuud on liikluses sageli riskantsemad, kuna esineb rohkem libedust, lund, pimedat aega ja keerulisemaid teeolusid.
+
+Töös kasutatakse Statistikaameti andmestikku, mis sisaldab liikluskindlustuse andmeid kuude, kindlustusliigi, näitaja ja kindlustusseltside lõikes. Algandmestik on esialgu laial kujul, kus kindlustusseltsid paiknevad eraldi veergudes. Analüüsi jaoks teisendatakse andmestik pikale kujule, kodeeritakse kuud numbrilisteks väärtusteks ning eemaldatakse need kindlustusseltsid, kelle andmetes esineb puuduvaid väärtusi.
+
+Prognoosimudeli koostamisel kasutatakse varasemate kuude väärtusi ehk viitaegseid tunnuseid. Mudeli sisenditeks on näiteks kuu number, talvekuu tunnus, kindlustusselts ning eelnevate kuude väljamaksete väärtused. Väljundiks on prognoositav liikluskindlustuse väljamaksete suurus valitud talvekuudel.
+
+Oluline on märkida, et käesolevas töös ei prognoosita üksikisiku liikluskindlustuse hinda, vaid kindlustusseltside liikluskindlustusega seotud väljamaksete suurust. Seetõttu keskendub projekt pigem kindlustusandmete üldisele mustrile ja hooajalisusele, mitte konkreetse sõiduki või juhi kindlustusmakse arvutamisele.
+
+Uurimisküsimusena käsitletakse järgmist:
+
+**Kas varasemate kuude liikluskindlustuse väljamaksete põhjal on võimalik prognoosida talvekuude väljamaksete suurust?**
+
+\newpage
+
+## Andmestiku kirjeldus
+
+Käesolevas töös kasutatakse Statistikaameti andmestikku **RRI07: Kahjukindlustus liigi ja kindlustusandja järgi**. Andmestik sisaldab kahjukindlustuse andmeid kuude, kindlustusliigi, näitaja ja kindlustusandjate lõikes.
+
+Algandmestikus on iga rida määratud aasta, kuu, näitaja ja kindlustusliigi järgi. Kindlustusseltsid paiknevad algses failis eraldi veergudena, mistõttu on andmestik esialgu laial kujul. Kuna modelleerimiseks on mugavam kasutada pikka andmeformaati, teisendatakse kindlustusseltside veerud üheks tunnuseks nimega `kindlustusselts` ning vastavad arvulised väärtused tunnuseks `vaartus`.
+
+Töös keskendutakse liikluskindlustuse andmetele. Prognoositavaks tunnuseks on `vaartus`, mis tähistab valitud näitaja väärtust vastava kindlustusseltsi ja kuu kohta. Kui valitud näitaja on kindlustusnõuete väljamaksed, siis prognoosib mudel liikluskindlustuse väljamaksete suurust, mitte üksikisiku kindlustusmakset.
+
+Andmestikus kasutatakse järgmisi põhitunnuseid:
+
+- `Aasta` – vaatluse aasta
+- `Kuu` – kuu nimetus tekstina
+- `kuu_nr` – kuu number, kus jaanuar = 1 ja detsember = 12
+- `Näitaja` – kindlustusstatistika näitaja
+- `Kindlustusliik` – kindlustuse liik, antud töös liikluskindlustus
+- `kindlustusselts` – kindlustusandja nimi
+- `vaartus` – vastava näitaja arvuline väärtus
+- `kuupaev` – kuupäev kujul aasta-kuu-01
+- `talv` – binaarne tunnus, kus 1 tähistab talvekuud ja 0 muud kuud
+
+Talvekuudena käsitletakse detsembrit, jaanuari ja veebruari. Selline jaotus võimaldab hinnata, kas talveperioodil on liikluskindlustuse väljamaksete suuruses erisusi võrreldes teiste kuudega.
+
+Enne modelleerimist eemaldatakse andmestikust kindlustusseltsid, kelle vaatlustes esineb puuduvaid väärtusi. Seda tehakse selleks, et prognoosimudel kasutaks järjepidevaid aegridu ning viitaegsete tunnuste arvutamisel ei tekiks katkestusi.
+
+\newpage
+
+## Andmestiku puhastamine ja teisendamine
+```{r, message=F, warning=F, error=F}
+library(readr)
+library(dplyr)
+library(tidyr)
+
+#andmete sisselugemine
+df <- read_csv(
+  "C:\\Users\\arvut\\Downloads\\RRI07_20260429-120559.csv",
+  skip = 2,
+  na = c("..", ""),
+  show_col_types = FALSE
+)
+#kuude numbrilisteks tegemine, andmestiku pikale kujule viimine
+kuu_map <- c(
+  "Jaanuar" = 1,
+  "Veebruar" = 2,
+  "Märts" = 3,
+  "Aprill" = 4,
+  "Mai" = 5,
+  "Juuni" = 6,
+  "Juuli" = 7,
+  "August" = 8,
+  "September" = 9,
+  "Oktoober" = 10,
+  "November" = 11,
+  "Detsember" = 12
+)
+
+df_long <- df %>%
+  pivot_longer(
+    cols = -c(Aasta, Kuu, Näitaja, Kindlustusliik),
+    names_to = "kindlustusselts",
+    values_to = "vaartus"
+  ) %>%
+  mutate(
+    Aasta = as.integer(Aasta),
+    kuu_nr = unname(kuu_map[Kuu]),
+    kuupaev = as.Date(paste(Aasta, kuu_nr, "01", sep = "-")),
+    talv = ifelse(kuu_nr %in% c(12, 1, 2), 1, 0)
+  )
+
+puuduvad_seltsid <- df_long %>%
+  group_by(kindlustusselts) %>%
+  summarise(
+    puuduvate_arv = sum(is.na(vaartus)),
+    .groups = "drop"
+  ) %>%
+  filter(puuduvate_arv > 0)
+
+
+#eemaldame kõik seltsid, kellel on vähemalt üks puuduv väärtus
+df_puhas <- df_long %>%
+  group_by(kindlustusselts) %>%
+  filter(!any(is.na(vaartus))) %>%
+  ungroup()
+
+```
+
+\newpage
+
+## Kirjeldav analüüs
+
+Selles peatükis antakse ülevaade liikluskindlustuse väljamaksete jaotusest, muutumisest ajas ning võimalikust hooajalisusest. Eraldi võrreldakse talvekuude ja ülejäänud kuude väljamakseid.
+```{r, message=F, error=F, warning=F}
+df_puhas %>%
+  summarise(
+    vaatluste_arv = n(),
+    keskmine = mean(vaartus),
+    mediaan = median(vaartus),
+    miinimum = min(vaartus),
+    maksimum = max(vaartus),
+    standardhalve = sd(vaartus)
+  )
+```
+Tabelist on näha, milline on liikluskindlustuse väljamaksete üldine tase kogu puhastatud andmestikus. Keskmine ja mediaan võimaldavad hinnata tüüpilist väljamakse suurust, samas kui miinimum ja maksimum näitavad väärtuste varieeruvust.
+
+### Talvekuud vs muud kuud
+```{r, echo=T}
+df_puhas %>%
+  group_by(talv) %>%
+  summarise(
+    vaatluste_arv = n(),
+    keskmine = mean(vaartus),
+    mediaan = median(vaartus),
+    standardhalve = sd(vaartus),
+    miinimum = min(vaartus),
+    maksimum = max(vaartus),
+    .groups = "drop"
+  )
+```
+Talvekuudel oli keskmine väärtus 479.36, samas kui muudel kuudel oli keskmine väärtus 460.71. Seega on talvekuude keskmine ligikaudu 18.65 ühikut suurem kui muudel kuudel.
+
+Mediaan oli samuti talvekuudel kõrgem: 441.2 võrreldes muude kuude 403.5-ga. See viitab sellele, et tüüpiline väljamakse väärtus oli talvekuudel suurem.
+
+Samas on talvekuudel ka suurem hajuvus. Standardhälve oli talvekuudel 483.26, muudel kuudel 385.67. See tähendab, et talvekuudel kõiguvad väärtused rohkem ning esineb suuremaid erinevusi kindlustusseltside või kuude vahel.
+
+Maksimumväärtus on talvekuudel märgatavalt suurem: 4931.3, samas kui muudel kuudel on maksimum 2273.9. See võib viidata üksikutele väga suurtele väljamaksetele talveperioodil.
+
+Miinimumväärtus muudel kuudel on -191.1, mis on veidi ebatavaline, kuna väljamaksed on tavaliselt mittenegatiivsed. See võib tähendada paranduskannet, tagasikannetust või andmestiku eripära. Selle kohta võiks töös lühidalt mainida.
+
+\newpage
+
+### Väljamaksed kuude lõikes
+```{r, echo=T}
+df_puhas %>%
+  group_by(kuu_nr, Kuu) %>%
+  summarise(
+    keskmine = mean(vaartus),
+    mediaan = median(vaartus),
+    .groups = "drop"
+  ) %>%
+  arrange(kuu_nr)
+```
+Kuude lõikes koostatud kokkuvõttetabelist on näha, et liikluskindlustuse väljamaksete keskmine väärtus varieerub kuude kaupa. Kõige kõrgem keskmine väärtus esineb märtsis, kus keskmine on 587.19 ja mediaan 508.3. Kõrge keskmine väärtus on ka jaanuaris, kus keskmine on 503.19.
+
+Madalamad keskmised väärtused esinevad suvekuudel, näiteks juunis, juulis ja augustis. Juunis on keskmine väärtus 407.77, juulis 409.80 ning augustis 407.61. See võib viidata sellele, et soojematel kuudel on liikluskindlustuse väljamaksete tase mõnevõrra madalam.
+
+Talvekuudest on jaanuari keskmine väärtus suhteliselt kõrge, veebruari keskmine aga madalam. Seetõttu ei ole kuude lõikes näha ühtlaselt kõrget taset kõigis talvekuudes, kuid jaanuar eristub siiski kõrgema väärtusega.
+```{r, echo=T, message=F, warning=F, error=F}
+library(ggplot2)
+
+df_puhas %>%
+  group_by(kuu_nr) %>%
+  summarise(
+    keskmine = mean(vaartus),
+    .groups = "drop"
+  ) %>%
+  ggplot(aes(x = kuu_nr, y = keskmine)) +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(
+    breaks = 1:12,
+    labels = c("Jaan", "Veebr", "Märts", "Apr", "Mai", "Juuni",
+               "Juuli", "Aug", "Sept", "Okt", "Nov", "Dets")
+  ) +
+  labs(
+    title = "Keskmised liikluskindlustuse väljamaksed kuude lõikes",
+    x = "Kuu",
+    y = "Keskmine väljamakse"
+  )
+```
+Joonisel on kujutatud keskmised liikluskindlustuse väljamaksed kuude lõikes. Graafikult on näha, et väljamaksete keskmine tase ei ole aasta jooksul ühtlane, vaid varieerub kuude kaupa.
+
+Kõige kõrgem keskmine väljamakse esineb märtsis, kus väärtus tõuseb märgatavalt võrreldes teiste kuudega. Jaanuaris on keskmine väljamakse samuti suhteliselt kõrge, kuid veebruaris langeb see madalamale tasemele. Kevadest suve poole liikudes on näha väljamaksete langust, kus madalaimad keskmised väärtused jäävad suvekuude, eriti juuni, juuli ja augusti, juurde.
+
+Sügiskuudel hakkab keskmine väljamakse taas tõusma. Septembris ja oktoobris on väärtused kõrgemad kui suvekuudel, kuid jäävad siiski alla märtsikuu tasemele.
+
+Kuna talvekuude hulka kuuluvad detsember, jaanuar ja veebruar, siis graafiku põhjal ei saa väita, et kõik talvekuud oleksid ühtlaselt kõrge väljamakse tasemega. Jaanuar on võrreldes paljude teiste kuudega kõrgem, kuid veebruar on tagasihoidlikum. Seega võib öelda, et andmetes esineb hooajalisust, kuid talvekuude mõju ei ole täiesti ühesuunaline.
+
+\newpage
+
+## Ajaline trend
+```{r, echo=T, message=F, warning=F, error=F}
+df_kuine <- df_puhas %>%
+  group_by(kuupaev, Aasta, kuu_nr, talv) %>%
+  summarise(
+    valjamaksed_kokku = sum(vaartus),
+    .groups = "drop"
+  ) %>%
+  arrange(kuupaev)
+
+ggplot(df_kuine, aes(x = kuupaev, y = valjamaksed_kokku)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Liikluskindlustuse väljamaksete kogusumma ajas",
+    x = "Aeg",
+    y = "Väljamaksed kokku"
+  )
+```
+Joonisel on kujutatud liikluskindlustuse väljamaksete kogusumma muutumist ajas. Graafikult on näha, et väljamaksete kogusumma kõigub kuude lõikes märgatavalt. Perioodi alguses jäävad koguväljamaksed enamasti ligikaudu 4000–6000 vahele, kuid hilisematel aastatel on näha ka kõrgemaid väärtusi.
+
+Jooniselt paistavad silma üksikud väga kõrged tipud, eriti 2024. ja 2025. aasta paiku, eriti märtsikuudel, kus väljamaksete kogusumma ületab tavapärase taseme. Sellised tipud võivad viidata suurematele kahjujuhtumitele, erakorralistele perioodidele või kindlustusandmete korrigeerimistele. 
+
+Üldise trendina võib märgata, et väljamaksete tase on vaadeldava perioodi jooksul pigem tõusnud võrreldes perioodi algusega. Samas ei ole kasv täiesti ühtlane, sest andmetes esineb nii järske tõuse kui ka languseid.
+
+Prognoosimudeli seisukohalt on selline ajas muutumine oluline, kuna mudel peab arvestama nii varasemate kuude tasemeid kui ka võimalikke kõikumisi. Seetõttu kasutatakse hiljem mudelis viitaegseid tunnuseid, näiteks eelmise kuu ja eelnevate kuude väljamakseid.
+
+\newpage
+
+## Kindlustusseltside võrdlus
+```{r, echo=T, message=F, warning=F, error=F}
+df_puhas %>%
+  group_by(kindlustusselts) %>%
+  summarise(
+    keskmine = mean(vaartus),
+    mediaan = median(vaartus),
+    kokku = sum(vaartus),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(kokku))
+
+df_puhas %>%
+  group_by(kindlustusselts) %>%
+  summarise(
+    kokku = sum(vaartus),
+    .groups = "drop"
+  ) %>%
+  ggplot(aes(x = reorder(kindlustusselts, kokku), y = kokku)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Liikluskindlustuse väljamaksed \n kindlustusseltside lõikes",
+    x = "Kindlustusselts",
+    y = "Väljamaksed kokku"
+  )
+```
+Joonisel on esitatud liikluskindlustuse väljamaksete kogusumma kindlustusseltside lõikes. Graafikult on näha, et väljamaksed ei jaotu kindlustusseltside vahel ühtlaselt. Kõige suurema kogusummaga paistab silma ERGO Insurance SE, millele järgnevad AB Lietuvos draudimas Eesti filiaal, If P&C Insurance AS ja Swedbank P&C Insurance AS.
+
+Suuremad väljamaksed võivad olla seotud kindlustusseltsi suurema turuosaga, suurema klientide arvuga või erineva riskiprofiiliga. Seetõttu ei tähenda suurem väljamaksete kogusumma tingimata seda, et vastava seltsi kindlustusportfell oleks riskantsem, vaid see võib peegeldada ka lihtsalt suuremat kindlustusmahtu.
+
+Väiksemate kogusummadega on näiteks Telia Försäkring AB Eesti filiaal ja KredEx Krediidikindlustus AS. Nende puhul võib põhjus olla väiksemas turuosas või selles, et liikluskindlustusega seotud andmeid on vähem.
+
+Prognoosimudeli seisukohalt on kindlustusseltside erinevused olulised, sest eri seltside väljamaksete tasemed võivad olla väga erinevad. Seetõttu kasutatakse mudelis kindlustusseltsi tunnust ühe seletava muutujana.
+
+\newpage
+
+## Talvekuude ja muude kuude karpdiagramm
+```{r, echo=T, message=F, warning=F, error=F}
+df_puhas %>%
+  mutate(periood = ifelse(talv == 1, "Talvekuu", "Muu kuu")) %>%
+  ggplot(aes(x = periood, y = vaartus)) +
+  geom_boxplot() +
+  labs(
+    title = "Väljamaksete jaotus talvekuudel ja muudel kuudel",
+    x = "Periood",
+    y = "Väljamakse"
+  )
+```
+Karpdiagramm näitab väljamaksete jaotust talvekuudel ja muudel kuudel. Karbi sees olev must joon tähistab mediaani ehk väärtust, millest pooled vaatlused on väiksemad ja pooled suuremad. Karbi alumine ja ülemine äär tähistavad vastavalt esimest ja kolmandat kvartiili. Seega jääb karbi sisse ligikaudu 50% kõigist vaatlustest.
+
+Jooniselt on näha, et talvekuude mediaan on veidi kõrgem kui muudel kuudel. See viitab sellele, et tüüpiline väljamakse võib talvekuudel olla mõnevõrra suurem. Samas on kahe perioodi karbid üsna sarnased, mistõttu ei ole erinevus väga suur.
+
+Täpid karpidest ja vurrudest väljaspool tähistavad erindeid ehk tavapärasest palju suuremaid või väiksemaid väärtusi. Talvekuudel on näha üks väga suur erind, mis võib viidata erakordselt suurele väljamaksele või andmestikus esinevale erandlikule juhtumile.
+
+\newpage
+
+## Lineaarse regressioonimudeli koostamine
+```{r, echo=T, message=F, warning=F, error=F}
+df_model <- df_puhas %>%
+  arrange(kindlustusselts, kuupaev) %>%
+  group_by(kindlustusselts) %>%
+  mutate(
+    lag_1 = lag(vaartus, 1),
+    lag_2 = lag(vaartus, 2),
+    lag_3 = lag(vaartus, 3),
+    rolling_3 = (lag_1 + lag_2 + lag_3) / 3
+  ) %>%
+  ungroup() %>%
+  na.omit()
+
+head(df_model)
+```
+Mudeli jaoks lisati igale reale kolm viitaegset tunnust: eelmise kuu väärtus, kahe kuu tagune väärtus ja kolme kuu tagune väärtus. Lisaks arvutati nende kolme väärtuse keskmine. Kuna esimeste kuude puhul ei ole varasemaid väärtusi olemas, eemaldati tekkinud puuduvad väärtused.
+```{r, echo=T, message=F, warning=F, error=F}
+mudel <- lm(
+  vaartus ~ kindlustusselts + factor(kuu_nr) + talv + lag_1 + lag_2 + lag_3,
+  data = df_model
+)
+
+summary(mudel)
+```
+Mudeli esialgses versioonis kasutati seletavate tunnustena kindlustusseltsi, kuu numbrit, talvekuu tunnust, kolme viitaegset tunnust ning nende kolme kuu libisevat keskmist. Mudeli kokkuvõttes selgus, et tunnus `rolling_3` jäeti automaatselt välja, kuna see oli täpselt arvutatav tunnuste `lag_1`, `lag_2` ja `lag_3` põhjal. Sellist olukorda nimetatakse multikollineaarsuseks.
+
+Seetõttu eemaldati edasisest mudelist tunnus `rolling_3` ning mudel koostati tunnustega `kindlustusselts`, `kuu_nr`, `talv`, `lag_1`, `lag_2` ja `lag_3`.
+
+Mudeli tulemused näitasid, et eelnevate kuude väljamaksed on prognoosimisel olulised tunnused. Tunnused `lag_1`, `lag_2` ja `lag_3` olid statistiliselt olulised, mis tähendab, et varasemate kuude väljamaksed aitavad selgitada järgneva kuu väljamakse suurust.
+
+Talvekuu tunnuse kordaja oli positiivne, kuid p-väärtus oli ligikaudu 0.062. See viitab võimalikule talvekuude mõjule, kuid 5% olulisuse nivoo juures ei saa seda mõju pidada statistiliselt oluliseks.
+
+### Mudeli täpsuse hindamine
+```{r, echo=T, message=F, warning=F, error=F}
+#jagame andmed ajaliselt treening- ja testandmeteks
+piir <- as.Date("2025-01-01")
+
+train <- df_model %>%
+  filter(kuupaev < piir)
+
+test <- df_model %>%
+  filter(kuupaev >= piir)
+
+#treenime mudeli ainult varasematel andmetel
+mudel_test <- lm(
+  vaartus ~ kindlustusselts + factor(kuu_nr) + talv + lag_1 + lag_2 + lag_3,
+  data = train
+)
+
+#prognoosime testandmetele
+test$prognoos <- predict(mudel_test, newdata = test)
+
+#arvutame vead
+test$viga <- test$vaartus - test$prognoos
+test$abs_viga <- abs(test$viga)
+test$ruutviga <- test$viga^2
+
+MAE <- mean(test$abs_viga)
+RMSE <- sqrt(mean(test$ruutviga))
+
+MAE
+RMSE
+```
+Mudeli täpsuse hindamiseks kasutati testandmeid alates 2025. aastast. Mudeli keskmine absoluutviga ehk MAE oli 117.76. See tähendab, et mudeli prognoositud väärtus erineb tegelikust väärtusest keskmiselt ligikaudu 118 ühiku võrra.
+
+RMSE väärtus oli 330.72, mis on märgatavalt suurem kui MAE. See viitab sellele, et mudelis esineb üksikuid suuremaid prognoosivigu. Kuna kirjeldavas analüüsis ilmnesid andmestikus ka erindid ja väga suured väljamaksed, on suurem RMSE väärtus ootuspärane.
+
+Kokkuvõttes näitab mudel mõningast prognoosivõimet, kuid tulemusi tuleb tõlgendada ettevaatlikult, sest kindlustusväljamaksed võivad sisaldada järske kõikumisi ja erandlikke suuri väärtusi.
+
+### Tegelik vs prognoositud graafik lineaarsele regressioonimudelile
+```{r, echo=T, message=F, warning=F, error=F}
+ggplot(test, aes(x = vaartus, y = prognoos)) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed") +
+  labs(
+    title = "Tegelikud ja prognoositud väärtused testandmetel",
+    x = "Tegelik väärtus",
+    y = "Prognoositud väärtus"
+  )
+```
+Joonisel võrreldakse tegelikke ja prognoositud väärtusi testandmetel. X-teljel on tegelikud väärtused ning Y-teljel mudeli prognoositud väärtused. Katkendlik diagonaaljoon tähistab ideaalset olukorda, kus prognoositud väärtus võrdub tegeliku väärtusega.
+
+Enamik punkte paikneb diagonaaljoone lähedal, mis näitab, et mudel suudab väiksemaid ja keskmise suurusega väljamakseid suhteliselt hästi hinnata. Samas on joonisel näha üks väga suur tegelik väärtus, mille puhul mudel prognoosis tegelikust märgatavalt väiksema tulemuse. See näitab, et mudel alahindab erakordselt suuri väljamakseid.
+
+Selline tulemus on kindlustusandmete puhul ootuspärane, sest väljamaksetes võib esineda üksikuid suuri erindeid. Lihtne lineaarne regressioon kirjeldab üldist seost andmetes, kuid ei pruugi hästi tabada harvaesinevaid väga suuri väärtusi. See selgitab ka, miks RMSE väärtus oli märgatavalt suurem kui MAE: üksikud suured vead mõjutavad RMSE mõõdikut tugevamalt.
+
+\newpage
+
+## Talvekuude prognoos
+Valime esmalt kindla(d) seltsid, kelle talvekuude väljamakseid kavatseme prognoosida
+```{r, echo=T, message=F, warning=F, error=F}
+selts <- "AB Lietuvos draudimas Eesti filiaal"
+viimased <- df_puhas %>%
+  filter(kindlustusselts == selts) %>%
+  arrange(kuupaev) %>%
+  tail(3)
+
+viimased
+# Jaanuari prognoos
+uus_sisend_jaan <- data.frame(
+  kindlustusselts = selts,
+  kuu_nr = 1,
+  talv = 1,
+  lag_1 = viimased$vaartus[3],
+  lag_2 = viimased$vaartus[2],
+  lag_3 = viimased$vaartus[1]
+)
+
+prognoos_jaan <- predict(mudel, newdata = uus_sisend_jaan)
+
+# Veebruari prognoos
+# Veebruari puhul kasutatakse jaanuari prognoosi lag_1-na
+uus_sisend_veebr <- data.frame(
+  kindlustusselts = selts,
+  kuu_nr = 2,
+  talv = 1,
+  lag_1 = as.numeric(prognoos_jaan),
+  lag_2 = viimased$vaartus[3],
+  lag_3 = viimased$vaartus[2]
+)
+
+prognoos_veebr <- predict(mudel, newdata = uus_sisend_veebr)
+
+# Tulemuste tabel
+prognoos_talv <- data.frame(
+  Aasta = c(2026, 2026),
+  Kuu = c("Jaanuar", "Veebruar"),
+  kindlustusselts = selts,
+  prognoos = c(
+    as.numeric(prognoos_jaan),
+    as.numeric(prognoos_veebr)
+  )
+)
+
+prognoos_talv
+```
+Tabelis on esitatud valitud kindlustusseltsi talvekuude prognoosid. Mudel prognoosib, et AB Lietuvos draudimas Eesti filiaali (PZU kindlustus) liikluskindlustuse väljamaksed on 2026. aasta jaanuaris ligikaudu 1123.32 ning veebruaris ligikaudu 1045.88.
+
+Prognoosi koostamisel kasutati kindlustusseltsi kolme viimast teadaolevat kuist väärtust. Jaanuari prognoos arvutati nende tegelike varasemate väärtuste põhjal. Veebruari prognoosis kasutati jaanuari prognoositud väärtust juba uue viitaegse tunnusena, sest veebruari prognoosimise hetkel ei ole jaanuari tegelik väärtus teada.
+
+Tulemusi tuleb tõlgendada ettevaatlikult, sest mudeli hindamisel selgus, et mudel töötab paremini tavapäraste väärtuste puhul, kuid võib alahinnata väga suuri erandlikke väljamakseid. Seetõttu annavad prognoosid pigem ligikaudse hinnangu eeldatavale väljamaksete tasemele.
+
+\newpage
+
+## Random Forest mudeli koostamine
+```{r, echo=T, message=F, warning=F, error=F}
+library(dplyr)
+library(randomForest)
+
+# Kasutame sama df_model andmestikku
+# Veendume, et kindlustusselts ja kuu on faktorid
+df_rf <- df_model %>%
+  mutate(
+    kindlustusselts = as.factor(kindlustusselts),
+    kuu_nr = as.factor(kuu_nr),
+    talv = as.factor(talv)
+  )
+
+# Treening- ja testandmed ajaliselt
+piir <- as.Date("2025-01-01")
+
+train_rf <- df_rf %>%
+  filter(kuupaev < piir)
+
+test_rf <- df_rf %>%
+  filter(kuupaev >= piir)
+
+# Random Forest mudel
+rf_mudel <- randomForest(
+  vaartus ~ kindlustusselts + kuu_nr + talv + lag_1 + lag_2 + lag_3,
+  data = train_rf,
+  ntree = 500,
+  importance = TRUE
+)
+
+# Prognoos testandmetele
+test_rf$prognoos_rf <- predict(rf_mudel, newdata = test_rf)
+
+# Vead
+MAE_rf <- mean(abs(test_rf$vaartus - test_rf$prognoos_rf))
+RMSE_rf <- sqrt(mean((test_rf$vaartus - test_rf$prognoos_rf)^2))
+
+MAE_rf
+RMSE_rf
+
+importance(rf_mudel)
+varImpPlot(rf_mudel)
+```
+Random Forest mudeli tunnuste olulisuse graafikult on näha, et kõige olulisem tunnus prognoosimisel oli `lag_1`, mis tähistab eelmise kuu väljamakset. See viitab sellele, et väljamaksete prognoosimisel on väga oluline varasemate kuude tase.
+
+Olulisuselt järgmine tunnus oli `kindlustusselts`, mis näitab, et kindlustusandjate vahel esinevad märgatavad erinevused väljamaksete tasemes. See on kooskõlas kirjeldava analüüsi tulemusega, kus kindlustusseltside lõikes olid koguväljamaksed erinevad.
+
+Ka `lag_2` ja `lag_3` osutusid mudeli jaoks oluliseks, mis tähendab, et lisaks eelmisele kuule aitavad prognoosi koostada ka kahe ja kolme kuu tagused väärtused. Kuu number andis mudelile mõningast infot hooajalisuse kohta, kuid selle mõju oli väiksem kui varasemate kuude väärtustel.
+
+Kõige väiksema olulisusega oli tunnus `talv`. See viitab sellele, et talvekuu tunnus üksi ei selgita väljamakseid nii tugevalt kui kindlustusselts ja varasemate kuude väljamaksed.
+
+\newpage
+
+### Lineaarse regressioonimudeli ja Random Foresti vigade võrdlus
+```{r, echo=T, message=F, warning=F, error=F}
+library(knitr)
+
+vead_tabel <- data.frame(
+  Mudel = c("Lineaarne regressioon", "Random Forest"),
+  MAE = c(MAE, MAE_rf),
+  RMSE = c(RMSE, RMSE_rf)
+)
+
+kable(
+  vead_tabel,
+  digits = 2,
+  caption = "Lineaarse regressiooni ja Random Forest mudeli vigade võrdlus"
+)
+```
+Mudelite võrdlustabelist on näha, et Random Forest saavutas väiksema MAE väärtuse kui lineaarne regressioon. Random Foresti MAE oli 105.04, samas kui lineaarse regressiooni MAE oli 117.76. See tähendab, et Random Forest tegi keskmiselt veidi väiksemaid absoluutseid prognoosivigu.
+
+RMSE väärtuste puhul oli erinevus väga väike. Lineaarse regressiooni RMSE oli 330.72 ja Random Foresti RMSE 332.06. Kuna RMSE on tundlik suuremate vigade suhtes, viitab see sellele, et Random Forest ei parandanud erindlike või väga suurte väljamaksete prognoosimist.
+
+Kokkuvõttes võib öelda, et Random Forest andis keskmise absoluutvea põhjal veidi paremaid tulemusi, kuid mudelite üldine erinevus oli väike. Seetõttu ei saa väita, et Random Forest oleks selgelt parem mudel, kuigi see suutis tavapäraste väärtuste puhul prognoosiviga mõnevõrra vähendada.
+
+### Graafik tegeliku ja prognoositud väärtuste jaoks Random Forest mudelile
+```{r, echo=T, message=F, warning=F, error=F}
+
+test_rf$prognoos_rf <- predict(rf_mudel, newdata = test_rf)
+
+ggplot(test_rf, aes(x = vaartus, y = prognoos_rf)) +
+  geom_point(alpha = 0.7) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed") +
+  labs(
+    title = "Random Forest: tegelikud ja prognoositud väärtused",
+    x = "Tegelik väärtus",
+    y = "Prognoositud väärtus"
+  ) +
+  theme_minimal()
+```
+Joonisel on kujutatud Random Forest mudeli prognoositud ja tegelike väärtuste võrdlus testandmetel. X-teljel on tegelikud väärtused ning Y-teljel mudeli prognoositud väärtused. Katkendlik diagonaaljoon tähistab ideaalset olukorda, kus prognoositud väärtus võrdub tegeliku väärtusega.
+
+Graafikult on näha, et enamik punkte paikneb diagonaaljoone lähedal, eriti väiksemate ja keskmiste väärtuste korral. See näitab, et Random Forest suudab tavapärase suurusega väljamakseid suhteliselt hästi prognoosida.
+
+Samas esineb graafikul ka punkte, mis paiknevad diagonaaljoonest kaugemal, eriti suuremate tegelike väärtuste korral. Kõige silmatorkavam on üks väga suur tegelik väärtus, mille puhul mudel prognoosis tegelikust märgatavalt väiksema tulemuse. See viitab sellele, et Random Forest ei suuda väga suuri erindlikke väljamakseid hästi tabada.
+
+Kokkuvõttes näitab graafik, et Random Forest sobib üsna hästi tüüpiliste väärtuste prognoosimiseks, kuid väga suurte ja harvaesinevate väljamaksete korral jääb mudeli täpsus nõrgemaks.
+
+\newpage
+
+### Random Foresti ja lineaarse regressioonimudeli võrdlus
+```{r, echo=T, message=F, warning=F, error=F}
+
+
+# Ühine andmestik graafiku jaoks
+graafik_df <- bind_rows(
+  data.frame(
+    tegelik = test$vaartus,
+    prognoos = test$prognoos,
+    mudel = "Lineaarne regressioon"
+  ),
+  data.frame(
+    tegelik = test_rf$vaartus,
+    prognoos = test_rf$prognoos_rf,
+    mudel = "Random Forest"
+  )
+)
+
+# Ühine joonis
+ggplot(graafik_df, aes(x = tegelik, y = prognoos, color = mudel)) +
+  geom_point(alpha = 0.5) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed") +
+  scale_color_manual(values = c(
+    "Lineaarne regressioon" = "blue",
+    "Random Forest" = "green"
+  )) +
+  labs(
+    title = "Tegelikud ja prognoositud väärtused",
+    x = "Tegelik väärtus",
+    y = "Prognoositud väärtus",
+    color = "Mudel"
+  ) +
+  theme_minimal()
+```
+Graafikult on näha, et mudelite prognoosid ei erine suuresti ja ei saa tuua täit kindlat erinevust kahe mudeli vahel, seetõttu ei saa me ka otsustada kumb mudel on väljamaksete prognoosimiseks parem.
+
+\newpage
+
+## Kokkuvõte
+
+Käesoleva töö eesmärk oli analüüsida liikluskindlustuse väljamakseid ning koostada prognoosimudel, mille abil hinnata talvekuude väljamaksete suurust. Töös kasutati Statistikaameti andmestikku, kus andmed olid esitatud kuude, näitaja, kindlustusliigi ja kindlustusseltside lõikes.
+
+Analüüsi alguses teisendati andmestik pikale kujule, sest algandmestikus paiknesid kindlustusseltsid eraldi veergudes. Lisaks kodeeriti kuud numbrilisteks väärtusteks, lisati talvekuu tunnus ning eemaldati kindlustusseltsid, kelle andmetes esines puuduvaid väärtusi. Talvekuudena käsitleti detsembrit, jaanuari ja veebruari.
+
+Kirjeldav analüüs näitas, et talvekuudel olid liikluskindlustuse väljamaksed keskmiselt mõnevõrra kõrgemad kui muudel kuudel. Talvekuude keskmine väärtus oli 479.36, samas kui muudel kuudel oli keskmine 460.71. Ka mediaan oli talvekuudel kõrgem: 441.2 võrreldes muude kuude mediaaniga 403.5. Samas oli talvekuudel ka suurem hajuvus ning esines üksikuid väga suuri väärtusi, mis mõjutasid tulemusi.
+
+Kuude lõikes ei olnud talve mõju täiesti ühtlane. Jaanuar eristus kõrgema keskmise väärtusega, kuid veebruar oli tagasihoidlikum. Kõige kõrgem keskmine väljamakse esines hoopis märtsis. Ajaline analüüs näitas, et väljamaksed kõiguvad kuude lõikes märgatavalt ning andmestikus esineb üksikuid suuri tippe. Samuti selgus, et kindlustusseltside vahel on väljamaksete kogusummades suured erinevused, mistõttu oli mõistlik lisada kindlustusselts mudelitesse seletava tunnusena.
+
+Prognoosimiseks kasutati esmalt lineaarset regressioonimudelit. Mudeli sihttunnuseks oli `vaartus`, mis tähistas liikluskindlustuse väljamakse suurust. Seletavate tunnustena kasutati kindlustusseltsi, kuu tunnust, talvekuu tunnust ning kolme eelneva kuu väljamakseid (`lag_1`, `lag_2` ja `lag_3`). Mudeli tulemused näitasid, et varasemate kuude väärtused on väljamaksete prognoosimisel olulised, mis tähendab, et eelnevate kuude tase aitab selgitada järgneva kuu väljamakseid.
+
+Lineaarse regressioonimudeli täpsust hinnati testandmetel. Mudeli MAE oli 117.76 ja RMSE 330.72. See tähendab, et mudeli prognoos erines tegelikust väärtusest keskmiselt ligikaudu 118 ühiku võrra. RMSE suurem väärtus näitas, et mudel tegi mõne väga suure prognoosivea, mis oli seotud erindlike väljamaksetega.
+
+Lisaks lineaarsele regressioonile katsetati Random Forest mudelit. Random Foresti tunnuste olulisuse analüüs näitas, et kõige tähtsamad tunnused olid eelmiste kuude väljamaksed, eriti `lag_1`, ning kindlustusseltsi tunnus. Talvekuu tunnus oli Random Forest mudelis väiksema olulisusega, mis viitab sellele, et talvekuu mõju ei olnud prognoosimisel nii tugev kui varasemate kuude väärtuste ja kindlustusseltside erinevuste mõju.
+
+Mudelite võrdluses saavutas Random Forest väiksema MAE väärtuse kui lineaarne regressioon. Random Foresti MAE oli 105.04, samas kui lineaarse regressiooni MAE oli 117.76. See tähendab, et Random Forest tegi keskmiselt veidi väiksemaid absoluutseid prognoosivigu. RMSE väärtused olid aga väga sarnased: lineaarse regressiooni RMSE oli 330.72 ja Random Foresti RMSE 332.06. Seega ei suutnud Random Forest väga suuri erindlikke väljamakseid paremini prognoosida kui lineaarne regressioon.
+
+Tegelike ja prognoositud väärtuste graafikud näitasid, et mõlemad mudelid suudavad väiksemaid ja keskmise suurusega väljamakseid üsna hästi prognoosida. Samas alahindasid mudelid väga suuri erindlikke väärtusi. See on kindlustusandmete puhul ootuspärane, sest üksikud suured väljamaksed võivad olla seotud erakordsete juhtumite, korrigeerimiste või muude teguritega, mida kasutatud tunnused täielikult ei kirjelda.
+
+Kokkuvõttes võib öelda, et varasemate kuude liikluskindlustuse väljamaksete põhjal on võimalik koostada lihtne prognoosimudel talvekuude väljamaksete hindamiseks. Random Forest andis keskmise absoluutvea põhjal veidi parema tulemuse kui lineaarne regressioon, kuid mudelite erinevus ei olnud väga suur. Mõlema mudeli peamine nõrkus oli väga suurte erindlike väljamaksete prognoosimine.
+
+Töö põhjal võib järeldada, et talvekuudel on liikluskindlustuse väljamaksed mõnevõrra kõrgemad ja hajuvamad kui muudel kuudel, kuid see mõju ei ole kõigi talvekuude lõikes ühtlane. Prognoosimisel osutusid kõige olulisemaks varasemate kuude väljamaksed ja kindlustusseltsi tunnus. Edasises analüüsis võiks mudelit täiendada näiteks liiklusõnnetuste arvu, ilmaandmete, sõidukite arvu või muude väliste tunnustega, mis võiksid aidata paremini prognoosida ka erandlikult suuri väljamakseid.
+
+## XGBoost mudel
+```{r, echo=T, message=F, warning=F, error=F}
+library(dplyr)
+library(xgboost)
+
+df_xgb <- df_model %>%
+  mutate(
+    kindlustusselts = as.factor(kindlustusselts),
+    kuu_nr = as.factor(kuu_nr),
+    talv = as.factor(talv)
+  )
+
+piir <- as.Date("2025-01-01")
+
+train_xgb <- df_xgb %>%
+  filter(kuupaev < piir)
+
+test_xgb <- df_xgb %>%
+  filter(kuupaev >= piir)
+
+# Mudelimaatriksid
+x_train <- model.matrix(
+  vaartus ~ kindlustusselts + kuu_nr + talv + lag_1 + lag_2 + lag_3 - 1,
+  data = train_xgb
+)
+
+x_test <- model.matrix(
+  vaartus ~ kindlustusselts + kuu_nr + talv + lag_1 + lag_2 + lag_3 - 1,
+  data = test_xgb
+)
+
+y_train <- train_xgb$vaartus
+y_test <- test_xgb$vaartus
+
+# XGBoost mudel
+xgb_mudel <- xgboost(
+  data = x_train,
+  label = y_train,
+  objective = "reg:squarederror",
+  nrounds = 100,
+  max_depth = 3,
+  eta = 0.1,
+  verbose = 0
+)
+
+# Prognoos
+test_xgb$prognoos_xgb <- predict(xgb_mudel, newdata = x_test)
+
+# Vead
+MAE_xgb <- mean(abs(test_xgb$vaartus - test_xgb$prognoos_xgb))
+RMSE_xgb <- sqrt(mean((test_xgb$vaartus - test_xgb$prognoos_xgb)^2))
+
+MAE_xgb
+RMSE_xgb
+
+```
+
+```{r, echo=TRUE, message=FALSE, warning=FALSE, fig.width=7, fig.height=5}
+library(ggplot2)
+
+ggplot(test_xgb, aes(x = vaartus, y = prognoos_xgb)) +
+  geom_point(alpha = 0.6) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed") +
+  labs(
+    title = "XGBoost: tegelikud ja prognoositud väärtused",
+    x = "Tegelik väärtus",
+    y = "Prognoositud väärtus"
+  ) +
+  theme_minimal()
+```
